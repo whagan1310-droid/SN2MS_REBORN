@@ -5,6 +5,7 @@ local M = {}
 M.MOD_ID = "SN2MS_REBORN"
 M.DISPLAY = "SN2MS REBORN"
 M.VERSION = "2.0.0"
+M.BUILTIN_CHEATS_ID = "CheatToggles"
 
 -- SharedVariable namespace kept as SN2ModSettings so existing consumer mods keep working.
 M.SHARED_PREFIX = "SN2ModSettings"
@@ -182,6 +183,13 @@ local function mod_is_installed(mod_id)
     return false
 end
 
+--- Built-in cheats when REBORN is enabled and standalone CheatToggles is not.
+function M.IsBuiltinCheatsActive()
+    if not mod_is_installed(M.MOD_ID) then return false end
+    if mod_is_installed(M.BUILTIN_CHEATS_ID) then return false end
+    return true
+end
+
 local function collect_from_dir(reg_dir, out, seen, stale)
     local files = M.ListFiles(reg_dir, ".lua")
     for _, fname in ipairs(files) do
@@ -189,7 +197,17 @@ local function collect_from_dir(reg_dir, out, seen, stale)
         if not seen[mod_id] then
             local manifest = M.LoadLuaTable(reg_dir .. fname)
             if manifest and manifest.name then
-                if mod_is_installed(mod_id) or mod_is_installed(manifest.name) then
+                local ok = mod_is_installed(mod_id) or mod_is_installed(manifest.name)
+                if not ok and (mod_id == M.BUILTIN_CHEATS_ID or manifest.name == M.BUILTIN_CHEATS_ID)
+                   and M.IsBuiltinCheatsActive() then
+                    ok = true
+                end
+                -- Always include this hub's own registration when present.
+                if not ok and (mod_id == M.MOD_ID or manifest.name == M.MOD_ID)
+                   and mod_is_installed(M.MOD_ID) then
+                    ok = true
+                end
+                if ok then
                     seen[mod_id] = true
                     out[#out + 1] = manifest
                 else
@@ -203,7 +221,6 @@ end
 function M.LoadRegistrations()
     ensure_dir(M.REGISTRATIONS_DIR)
     local out, seen, stale = {}, {}, {}
-    -- Prefer reborn path, then legacy SN2ModSettings registrations from older consumers.
     collect_from_dir(M.REGISTRATIONS_DIR, out, seen, stale)
     collect_from_dir(M.LEGACY_REG_DIR, out, seen, stale)
     if #stale > 0 then

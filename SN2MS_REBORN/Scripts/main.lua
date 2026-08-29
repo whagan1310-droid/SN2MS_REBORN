@@ -2,6 +2,21 @@
 local API = require("SN2MS_REBORN")
 local UEHelpers = require("UEHelpers")
 
+do
+    local function add_path(p)
+        if not package.path:find(p, 1, true) then
+            package.path = package.path .. ";" .. p
+        end
+    end
+    add_path("./ue4ss/Mods/SN2MS_REBORN/Scripts/?.lua")
+    add_path("./ue4ss/Mods/SN2MS_REBORN/Scripts/?/?.lua")
+end
+
+local Theme = nil
+local Migrate = nil
+pcall(function() Theme = require("framework.theme") end)
+pcall(function() Migrate = require("framework.migrate") end)
+
 local function log(msg)
     print(string.format("[SN2MS_REBORN] %s\n", msg))
 end
@@ -55,14 +70,16 @@ return {
     display  = "SN2MS REBORN",
     version  = "2.0.0",
     github   = "whagan1310-droid/SN2MS_REBORN",
-    nexus_id = "20",
     settings = {
         { key="CheckForUpdates", title="Check for updates",
-          description="Periodically check GitHub for new versions of installed mods. Runs once at game start; results cached for 3 hours. No personal data is sent.",
+          description="Periodically check GitHub for new versions of installed mods. Off by default. When enabled, polls this framework repo (cached 3 hours).",
           type="toggle", default=false },
         { key="LogLevel", title="Log level",
           description="Controls how much SN2MS_REBORN prints to the UE4SS console. Off silences this mod entirely. Error shows only failures. Warning adds non-fatal issues. Info (default) includes normal mod activity. Verbose adds high-frequency setting-change traces useful for debugging.",
           type="rotator", options={"Off","Error","Warning","Info","Verbose"}, default="Info" },
+        { key="UITheme", title="UI theme",
+          description="Vanilla matches the game Settings look. GlassTint applies translucent cyan accents to the Mods tab (best-effort).",
+          type="rotator", options={"Vanilla","GlassTint"}, default="Vanilla" },
     },
 }
 ]=]
@@ -102,7 +119,7 @@ local function PublishAllPrimitives()
                 local vt = type(v)
                 if vt == "number" or vt == "boolean" or vt == "string" then
                     pcall(function()
-                        ModRef:SetSharedVariable(API.SharedKey(mod_id, def.key), v)
+                        ModRef:SetSharedVariable("SN2ModSettings/" .. mod_id .. "/" .. def.key, v)
                     end)
 
                     if SN2MS_PublishValue then
@@ -142,7 +159,7 @@ local KeybindWidgetMap = {}
 local function CheckForUpdatesEnabled()
     local v = API.GetValue("SN2MS_REBORN", "CheckForUpdates", false)
     if type(v) == "boolean" then return v end
-    return true
+    return false
 end
 
 local function ComposeSectionTitle(mod_id, manifest)
@@ -1069,6 +1086,10 @@ local function InjectModsTab(screen)
     log(string.format("Queued %d injection(s) across %d mod(s) for batched drain",
         queuedCount, #sortedMods))
 
+    if Theme and Theme.GetUITheme and Theme.GetUITheme(API) == "GlassTint" then
+        pcall(function() Theme.ApplyGlassTintToModsTab(newTab, screen) end)
+    end
+
     _drainPendingOnTabClick = true
     log(string.format("Queued drain deferred until Mods tab is opened (%d item(s) pending)",
         #InjectionQueue))
@@ -1190,6 +1211,7 @@ end
 
 local function SidePanelHookCallback(SelfCtx)
     local hookOk, hookErr = pcall(function()
+        if not SettingsScreenOpen then return end
         local widget = SelfCtx:get()
         if not widget or not widget:IsValid() then return end
 
@@ -1400,8 +1422,9 @@ local function OnSettingsScreenActivated(screen)
 end
 
 local function OnSettingsScreenDeactivated()
-
-    SettingsScreenOpen = false
+    -- Must clear SettingInstances immediately. The value-poll loop keeps reading
+    -- widget.Value after PopFromLayer; stale UE userdata → red errors / exit crashes.
+    ClearWidgetRefs("deactivated")
 end
 
 local function OnPushToLayer(SelfCtx, LayerCtx, WidgetClassCtx)
@@ -1491,6 +1514,7 @@ local function DoInitialRefresh()
 end
 
 RegisterLoadMapPostHook(function()
+    ClearWidgetRefs("LoadMap")
     TryInstallActivationHooks()
     DoInitialRefresh()
 
@@ -1551,15 +1575,21 @@ LoopInGameThreadWithDelay(200, function()
     local toDelete = {}
     local anyChanged = false
     for addr, info in pairs(SettingInstances) do
-        if not info.widget:IsValid() then
+        local widgetValid = false
+        pcall(function() widgetValid = info.widget and info.widget:IsValid() end)
+        if not widgetValid then
             toDelete[#toDelete + 1] = addr
         elseif info.kind == "slider" or info.kind == "toggle" then
 
-            local v = info.widget.Value
+            local v
+            local readOk = pcall(function() v = info.widget.Value end)
+            if not readOk then
+                toDelete[#toDelete + 1] = addr
+            else
             local vtype = type(v)
 
             if ModRef and info.kind == "toggle" then
-                local sharedKey = API.SharedKey(info.mod_id, info.key)
+                local sharedKey = "SN2ModSettings/" .. info.mod_id .. "/" .. info.key
                 local sv = nil
                 pcall(function() sv = ModRef:GetSharedVariable(sharedKey) end)
                 if sv ~= nil and type(sv) == "boolean" and sv ~= info.last_value then
@@ -1593,6 +1623,7 @@ LoopInGameThreadWithDelay(200, function()
                     pcall(InitUpdateCheck)
                 end
             end
+            end -- readOk else
         elseif info.kind == "rotator" then
 
             local idx
@@ -1905,7 +1936,12 @@ end
 InitUpdateCheck = function()
     if UpdateInitDone then return end
 
-    if not CheckForUpdatesEnabled() then return end
+    -- Hard gate: never install ServerExec HTTP trampoline unless explicitly enabled.
+    -- (Stale saved CheckForUpdates=true + trampoline has been implicated in session instability.)
+    if not CheckForUpdatesEnabled() then
+        UpdateInitDone = true
+        return
+    end
     local pc = UEHelpers.GetPlayerController()
     if not (pc and pc:IsValid()) then return end
 
@@ -1930,7 +1966,7 @@ InitUpdateCheck = function()
     local queued, cached = 0, 0
     for mod_id, manifest in pairs(Registrations) do
         local repo = manifest.github
-        if type(repo) == "string" and repo ~= "" then
+        if type(repo) == "string" and repo ~= "" and not repo:find("Just%-Chaldea", 1) then
             local prev = UpdateInfo[mod_id]
             local is_fresh = prev and prev.checked_at
                 and (now - prev.checked_at < API.UPDATE_TTL_SECONDS)
@@ -1956,4 +1992,21 @@ InitUpdateCheck = function()
     AdvanceQueue()
 end
 
-log("=== Library loaded (v2.0.0 REBORN) ===")
+log("=== Library loaded (v1.0.0 Framework) ===")
+
+-- Framework migrate + built-in cheats
+if Migrate and Migrate.RunStartupChecks then
+    pcall(Migrate.RunStartupChecks, API)
+end
+do
+    local ok, err = pcall(function()
+        if API.IsBuiltinCheatsActive and API.IsBuiltinCheatsActive() then
+            require("cheats.init")
+        else
+            log("Built-in cheats not started (standalone CheatToggles present or framework disabled)")
+        end
+    end)
+    if not ok then
+        log(string.format("Built-in cheats failed to load: %s", tostring(err)))
+    end
+end
