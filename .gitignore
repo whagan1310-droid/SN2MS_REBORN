@@ -1,0 +1,25 @@
+# OS / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*~
+
+# Cursor / IDE
+.cursor/
+.vscode/
+
+# Logs & crash dumps
+*.log
+*.dmp
+imgui.ini
+
+# Local runtime data (generated in game)
+SN2MS_REBORN/registrations/
+SN2MS_REBORN/saved/
+**/registrations/
+**/saved/
+
+# Temp
+*.tmp
+*.bak
