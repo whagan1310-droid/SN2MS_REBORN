@@ -9,7 +9,7 @@ local Loops = require("cheats.loops")
 local Apply = require("cheats.apply")
 
 local MOD_NAME = "CheatToggles"
-local MOD_VERSION = "1.0.1"
+local MOD_VERSION = "1.0.2"
 local MOD_DISPLAY = "Cheat Toggles"
 
 local log = Loops.log
@@ -222,6 +222,7 @@ end
 -- ── Map unload: kill attribute writes before lobby/teardown ────
 local loopsArmedForWorld = false
 local needsRearmAfterMap = false
+local exitVanillaDone = false
 
 local function isLobbyOrMenuWorld()
     -- Default false: only treat as lobby when we positively see lobby/menu names.
@@ -244,39 +245,42 @@ end
 
 local function pauseCheatLoops(reason)
     loopsArmedForWorld = false
-    needsRearmAfterMap = true
+    -- After exit vanilla reset, never request a re-arm (LoadMap during quit was
+    -- re-arming cheats into lobby teardown and crashing).
+    if exitVanillaDone then
+        needsRearmAfterMap = false
+    else
+        needsRearmAfterMap = true
+    end
     Loops.pauseForMapTransition(reason)
 end
 
-local exitVanillaDone = false
-
---- Best-effort live OFF + sticky clear + persist. Exit hooks can miss crashes;
---- startup reset is the guaranteed path for next session.
+--- Persist all Cheat Toggle positions to vanilla. Avoid live Apply/console during
+--- ExitGame — SaveBeforeExit often LoadMaps to lobby next; apply+rearm there AVs.
 local function resetCheatsToVanillaOnExit(reason)
     if exitVanillaDone then return end
     exitVanillaDone = true
     log(string.format("Cheat toggles -> vanilla on exit (%s)", tostring(reason or "?")))
 
-    -- Pause loops without requesting a post-map re-arm of old ON flags.
     loopsArmedForWorld = false
     needsRearmAfterMap = false
+    pcall(function()
+        for k, on in pairs(refillState) do
+            if on then refillState[k] = false end
+        end
+    end)
     pcall(function() Loops.pauseForMapTransition(tostring(reason or "exit")) end)
 
-    local prev = {}
-    for _, def in ipairs(CheatDefs) do
-        prev[def.key] = Config[def.key]
-        local vanilla = vanillaValueForDef(def)
-        if vanilla == nil then vanilla = false end
-        Config[def.key] = vanilla
-    end
-    pcall(function() Apply.applyChanges(Config, prev, false) end)
-    pcall(function() Sticky.forceClearSurvivalBlocks({}) end)
-    pcall(function() Apply.sendConsoleCommand("UnFreezeTime") end)
-
+    -- Toggle positions only (disk + SharedVariable + in-memory). No Apply.applyChanges.
     persistVanillaConfig(reason)
 end
 
 local function rearmCheatsFromConfig(reason)
+    if exitVanillaDone then
+        log("Skip cheat re-arm — exit vanilla reset already done")
+        needsRearmAfterMap = false
+        return
+    end
     LoadFromSharedVariable()
     -- Clear leftover blocks only for cheats that are OFF; keep active ones.
     local keep = {}
