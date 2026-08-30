@@ -1,0 +1,25 @@
+SN2MS_REBORN — HARD SAVE POINT
+===============================
+Saved: 2026-08-30
+Git: main @ 5d295f7
+Tags: working / working-v1.0.2-cheats-vanilla
+
+Confirmed working
+-----------------
+- Mods Settings UI injects (InjectedScreens cleared on close so Mods reinjects)
+- Cheat Toggles v1.0.2: on Exit/QuitGame, all toggle positions reset to vanilla
+  (OFF / first rotator option) in saved/CheatToggles.lua + SharedVariables
+- Exit does NOT Apply/UnFreeze during quit (avoids lobby LoadMap re-arm crash)
+- Post-exit cheat re-arm blocked
+- Startup also forces all cheats to vanilla (covers crash / Alt+F4)
+- Retest: Unlimited Power ON → quit → persisted vanilla, no re-arm, no dump
+
+Deploy
+------
+Game mod: Subnautica2\Binaries\Win64\ue4ss\Mods\SN2MS_REBORN\
+Keep desktop repo and game Scripts\ in sync after edits.
+
+Notes
+-----
+UnlimitedPower / UnlockAllRecipes have no real engine OFF command; toggle
+state still returns to OFF so the next session does not re-fire them.

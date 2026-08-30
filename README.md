@@ -39,6 +39,12 @@ Reborn Subnautica 2 Mod Settings hub (UE4SS) with a **smoked-glass PDA** UI.
 
 Includes **sticky-flag cleanup** and **attribute repair** on load/map transition.
 
+Cheat Toggles (**v1.0.2**) reset all toggle positions to **vanilla** (OFF / first rotator
+option) on **game exit** and again on **startup**, so the next save load does not re-arm
+leftovers. Exit only persists toggle state (no Apply during Quit/LoadMap teardown).
+
+Hard save: see `WORKING.txt` (tags `working` / `working-v1.0.2-cheats-vanilla`).
+
 ## Compatibility contract
 
 - SharedVariables: `SN2ModSettings/<ModId>/<key>` (unchanged for consumer mods)
@@ -52,4 +58,4 @@ Edit `Scripts/config.lua` for hotkeys / menu side. Restart required.
 
 ## Version
 
-2.0.0 REBORN
+2.0.0 REBORN — Cheat Toggles hard save **1.0.2** (vanilla-on-exit)
