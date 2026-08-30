@@ -1319,13 +1319,18 @@ local SettingsScreenOpen = false
 
 local function ClearWidgetRefs(reason)
     if not SettingsScreenOpen and not SidePanelRefs and next(SettingInstances) == nil
-       and #InjectionQueue == 0 then
+       and #InjectionQueue == 0 and next(InjectedScreens) == nil then
         return
     end
     SettingsScreenOpen = false
     SettingInstances = {}
     TabButtons = {}
     SidePanelRefs = nil
+    -- Must clear so the next Settings open re-injects the Mods tab.
+    -- Leaving InjectedScreens set causes InjectModsTab to no-op while SidePanelRefs
+    -- is nil → value-poll immediately "closes" Settings and the Mods UI shows
+    -- blank/"text" placeholders.
+    InjectedScreens = {}
 
     _drainPendingOnTabClick = false
 

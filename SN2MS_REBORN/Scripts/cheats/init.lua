@@ -9,7 +9,7 @@ local Loops = require("cheats.loops")
 local Apply = require("cheats.apply")
 
 local MOD_NAME = "CheatToggles"
-local MOD_VERSION = "1.0.0"
+local MOD_VERSION = "1.0.1"
 local MOD_DISPLAY = "Cheat Toggles"
 
 local log = Loops.log
@@ -106,33 +106,67 @@ local function loadSavedConfigWithTypeCheck()
     return changed
 end
 
-local function resetCheatsOnStartup()
-    local data = readSavedConfig()
-    if not data then
-        log("No saved config to reset")
-        return
+local function vanillaValueForDef(def)
+    if def.mode == "rotator" or def.mode == "rotator_swim" then
+        if def.options and def.options[1] ~= nil then
+            return def.options[1]
+        end
+        return nil
     end
+    -- toggles / tags / commands / actions: OFF
+    return false
+end
+
+local function persistVanillaConfig(reason)
+    local data = {}
+    for _, def in ipairs(CheatDefs) do
+        local v = vanillaValueForDef(def)
+        if v == nil then v = false end
+        data[def.key] = v
+        Config[def.key] = v
+        previousConfig[def.key] = v
+        pcall(function() ConfigLib:ResetSharedVariable(def.key, v) end)
+    end
+    pcall(function()
+        for k, on in pairs(refillState) do
+            if on then refillState[k] = false end
+        end
+    end)
+    if writeSavedConfig(data) then
+        log(string.format("Cheat toggles persisted vanilla (%s)", tostring(reason or "?")))
+    else
+        log(string.format("Cheat toggles vanilla persist failed (%s)", tostring(reason or "?")))
+    end
+end
+
+--- Force all Cheat Toggles to OFF / first rotator option so the next boot
+--- (and save reload) starts from a vanilla-ish state.
+local function resetCheatsOnStartup()
+    local data = readSavedConfig() or {}
     local resetCount = 0
     for _, def in ipairs(CheatDefs) do
-        -- Only force-OFF cheats marked resetOnStartup (e.g. ThirdPerson, FreezeTime).
-        -- Oxygen / Hunger / Thirst / GodMode / etc. persist across launches.
-        local shouldReset = def.resetOnStartup == true
-        if shouldReset and data[def.key] == true then
-            data[def.key] = false
+        local vanilla = vanillaValueForDef(def)
+        if vanilla == nil then vanilla = false end
+        local cur = data[def.key]
+        if cur == nil then cur = Config[def.key] end
+        if cur ~= vanilla then
+            data[def.key] = vanilla
             resetCount = resetCount + 1
-            log(string.format("Resetting cheat: %s", tostring(def.title)))
-            if ConfigLib:ResetSharedVariable(def.key, false) then
-                log(string.format("  SharedVariable reset: %s", def.key))
-            end
+            log(string.format("Startup reset cheat: %s -> %s", tostring(def.title), tostring(vanilla)))
+            pcall(function() ConfigLib:ResetSharedVariable(def.key, vanilla) end)
         end
     end
     if resetCount > 0 then
-        log(string.format("=== Resetting %d cheat(s) to OFF ===", resetCount))
-        if writeSavedConfig(data) then
-            log("Saved config updated successfully")
-        end
+        log(string.format("=== Startup: resetting %d cheat(s) to vanilla ===", resetCount))
+        writeSavedConfig(data)
     else
         log("No cheats needed resetting")
+    end
+    for _, def in ipairs(CheatDefs) do
+        local vanilla = vanillaValueForDef(def)
+        if vanilla == nil then vanilla = false end
+        Config[def.key] = vanilla
+        previousConfig[def.key] = vanilla
     end
 end
 
@@ -214,6 +248,34 @@ local function pauseCheatLoops(reason)
     Loops.pauseForMapTransition(reason)
 end
 
+local exitVanillaDone = false
+
+--- Best-effort live OFF + sticky clear + persist. Exit hooks can miss crashes;
+--- startup reset is the guaranteed path for next session.
+local function resetCheatsToVanillaOnExit(reason)
+    if exitVanillaDone then return end
+    exitVanillaDone = true
+    log(string.format("Cheat toggles -> vanilla on exit (%s)", tostring(reason or "?")))
+
+    -- Pause loops without requesting a post-map re-arm of old ON flags.
+    loopsArmedForWorld = false
+    needsRearmAfterMap = false
+    pcall(function() Loops.pauseForMapTransition(tostring(reason or "exit")) end)
+
+    local prev = {}
+    for _, def in ipairs(CheatDefs) do
+        prev[def.key] = Config[def.key]
+        local vanilla = vanillaValueForDef(def)
+        if vanilla == nil then vanilla = false end
+        Config[def.key] = vanilla
+    end
+    pcall(function() Apply.applyChanges(Config, prev, false) end)
+    pcall(function() Sticky.forceClearSurvivalBlocks({}) end)
+    pcall(function() Apply.sendConsoleCommand("UnFreezeTime") end)
+
+    persistVanillaConfig(reason)
+end
+
 local function rearmCheatsFromConfig(reason)
     LoadFromSharedVariable()
     -- Clear leftover blocks only for cheats that are OFF; keep active ones.
@@ -245,6 +307,27 @@ end)
 pcall(function()
     RegisterLoadMapPostHook(function()
         pauseCheatLoops("LoadMapPost")
+    end)
+end)
+
+-- Quit / Exit: clear cheat toggles so the next boot does not re-arm leftovers.
+pcall(function()
+    RegisterHook("/Script/Engine.KismetSystemLibrary:QuitGame", function()
+        pcall(function() resetCheatsToVanillaOnExit("QuitGame") end)
+    end)
+end)
+pcall(function()
+    RegisterHook("/Game/Blueprints/UI/Lobby/WBP_SaveBeforeExitScreen.WBP_SaveBeforeExitScreen_C:ExitGame", function()
+        pcall(function() resetCheatsToVanillaOnExit("SaveBeforeExitScreen:ExitGame") end)
+    end)
+end)
+pcall(function()
+    NotifyOnNewObject("/Game/Blueprints/UI/Lobby/WBP_SaveBeforeExitScreen.WBP_SaveBeforeExitScreen_C", function()
+        pcall(function()
+            RegisterHook("/Game/Blueprints/UI/Lobby/WBP_SaveBeforeExitScreen.WBP_SaveBeforeExitScreen_C:ExitGame", function()
+                pcall(function() resetCheatsToVanillaOnExit("SaveBeforeExitScreen:ExitGame") end)
+            end)
+        end)
     end)
 end)
 

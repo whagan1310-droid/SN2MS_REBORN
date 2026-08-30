@@ -1,5 +1,12 @@
 -- Built-in Cheat Toggles (ported from CheatToggles / SN2 Framework).
 -- Titles match SN2MS_REBORN Mods-tab list.
+--
+-- Vanilla-on-exit / startup: all toggles are forced OFF (rotators -> first option)
+-- when the game quits, and again on mod startup, so the next save load does not
+-- re-arm leftover cheats. UnlimitedPower / UnlockAllRecipes have no real OFF
+-- command — clearing the saved toggle still stops us from re-firing them.
+-- resetOnStartup on individual defs is kept for clarity (ThirdPerson / FreezeTime)
+-- but startup now resets every cheat key.
 
 local CheatDefs = {
     { key = "ThirdPerson",       tag = "ThirdPerson",        title = "Third Person",              description = "Switches camera to third-person view behind your character.",       mode = "command", resetOnStartup = true },
